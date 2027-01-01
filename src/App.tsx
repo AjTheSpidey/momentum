@@ -56,7 +56,7 @@ type WheelItem = {
   completedAt?: string;
 };
 
-type View = 'today' | 'inbox' | 'wheel' | 'calendar' | 'rhythms' | 'history';
+type View = 'today' | 'inbox' | 'wheel' | 'rhythm-wheel' | 'calendar' | 'rhythms' | 'history';
 
 const queryClient = new QueryClient();
 const STORAGE_KEY = 'momentum-tasks-v1';
@@ -332,7 +332,9 @@ function AppShell() {
             ) : view === 'history' ? (
               <HistoryView tasks={tasks} completedCount={completedCount} />
             ) : view === 'wheel' ? (
-              <WheelView items={wheelItems} tasks={tasks} onAdd={addWheelTask} onImport={importToWheel} onDone={finishWheelTask} />
+              <WheelView items={wheelItems} tasks={inbox} onAdd={addWheelTask} onImport={importToWheel} onDone={finishWheelTask} />
+            ) : view === 'rhythm-wheel' ? (
+              <RhythmWheelView routines={routines} today={today} onDone={toggleRoutine} />
             ) : view === 'calendar' ? (
               <CalendarView tasks={tasks} />
             ) : view === 'rhythms' ? (
@@ -420,6 +422,7 @@ function Sidebar({
         <NavButton active={view === 'today'} icon={<Target size={18} />} label="Today" onClick={() => onNavigate('today')} testId="nav-today" />
         <NavButton active={view === 'inbox'} icon={<Inbox size={18} />} label="Inbox" onClick={() => onNavigate('inbox')} testId="nav-inbox" />
         <NavButton active={view === 'wheel'} icon={<RotateCw size={18} />} label="Task wheel" onClick={() => onNavigate('wheel')} testId="nav-wheel" />
+        <NavButton active={view === 'rhythm-wheel'} icon={<Repeat2 size={18} />} label="Rhythm wheel" onClick={() => onNavigate('rhythm-wheel')} testId="nav-rhythm-wheel" />
         <NavButton active={view === 'calendar'} icon={<CalendarDays size={18} />} label="Calendar" onClick={() => onNavigate('calendar')} testId="nav-calendar" />
           <NavButton active={view === 'rhythms'} icon={<Repeat2 size={18} />} label="Rhythms" onClick={() => onNavigate('rhythms')} testId="nav-rhythms" />
         <NavButton active={view === 'history'} icon={<History size={18} />} label="History" onClick={() => onNavigate('history')} testId="nav-history" />
@@ -476,8 +479,8 @@ function TopBar({
   onClear: () => void;
   onReset: () => void;
 }) {
-  const title = view === 'today' ? 'A clear day starts here.' : view === 'inbox' ? 'Make room for what is next.' : view === 'wheel' ? 'Let the wheel choose.' : view === 'calendar' ? 'See what you’ve finished.' : view === 'rhythms' ? 'Build a rhythm that carries you.' : 'Notice your momentum.';
-  const eyebrow = view === 'today' ? 'Your focus' : view === 'inbox' ? 'Open loops' : view === 'wheel' ? 'Pick your next task' : view === 'calendar' ? 'Your progress' : view === 'rhythms' ? 'Recurring care' : 'A quiet record';
+  const title = view === 'today' ? 'A clear day starts here.' : view === 'inbox' ? 'Make room for what is next.' : view === 'wheel' ? 'Let the wheel choose.' : view === 'rhythm-wheel' ? 'Pick a rhythm for today.' : view === 'calendar' ? 'See what you’ve finished.' : view === 'rhythms' ? 'Build a rhythm that carries you.' : 'Notice your momentum.';
+  const eyebrow = view === 'today' ? 'Your focus' : view === 'inbox' ? 'Open loops' : view === 'wheel' ? 'Pick your next task' : view === 'rhythm-wheel' ? 'Recurring routines' : view === 'calendar' ? 'Your progress' : view === 'rhythms' ? 'Recurring care' : 'A quiet record';
   const isRhythms = view === 'rhythms';
   const openComposer = isRhythms ? onNewRoutine : onNewTask;
   return (
@@ -496,6 +499,7 @@ function TopBar({
          <MobileNavButton active={view === 'today'} icon={<Target size={15} />} label="Today" onClick={() => onNavigate('today')} />
          <MobileNavButton active={view === 'inbox'} icon={<Inbox size={15} />} label="Inbox" onClick={() => onNavigate('inbox')} />
          <MobileNavButton active={view === 'wheel'} icon={<RotateCw size={15} />} label="Wheel" onClick={() => onNavigate('wheel')} />
+         <MobileNavButton active={view === 'rhythm-wheel'} icon={<Repeat2 size={15} />} label="Rhythm wheel" onClick={() => onNavigate('rhythm-wheel')} />
          <MobileNavButton active={view === 'calendar'} icon={<CalendarDays size={15} />} label="Calendar" onClick={() => onNavigate('calendar')} />
          <MobileNavButton active={view === 'rhythms'} icon={<Repeat2 size={15} />} label="Rhythms" onClick={() => onNavigate('rhythms')} />
          <MobileNavButton active={view === 'history'} icon={<History size={15} />} label="History" onClick={() => onNavigate('history')} />
@@ -892,7 +896,7 @@ function WheelView({
   const [rotation, setRotation] = useState(0);
   const pending = items.filter((item) => !item.completedAt);
   const completed = items.filter((item) => item.completedAt).sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''));
-  const importable = tasks.filter((task) => !task.completedAt && !items.some((item) => item.taskId === task.id));
+  const importable = tasks.filter((task) => !items.some((item) => item.taskId === task.id));
 
   const add = () => {
     if (spinning || !title.trim()) return;
@@ -953,6 +957,67 @@ function WheelView({
             {pending.length === 0 && <p className="py-4 text-sm text-muted-foreground">Add a task to get started.</p>}
           </div>
           {completed.length > 0 && <div className="mt-3 border-t border-border/70 pt-4"><p className="mono-label mb-2 text-[10px] text-muted-foreground">Completed</p>{completed.slice(0, 5).map((item) => <div key={item.id} className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><CheckCircle2 size={15} className="text-primary" /><span className="truncate line-through">{item.title}</span></div>)}</div>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function RhythmWheelView({
+  routines,
+  today,
+  onDone,
+}: {
+  routines: Routine[];
+  today: string;
+  onDone: (id: string) => void;
+}) {
+  const [pickedId, setPickedId] = useState<string>();
+  const [spinning, setSpinning] = useState(false);
+  const [rotation, setRotation] = useState(0);
+  const due = routines.filter((routine) => routineIsDueToday(routine));
+  const pending = due.filter((routine) => !routineIsCompleteToday(routine, today));
+  const picked = due.find((routine) => routine.id === pickedId);
+  const colors = ['#e9a14a', '#8ebcad', '#6d9c91', '#e7c989', '#b8d4c8', '#d78972'];
+  const wheelPaint = pending.length
+    ? `conic-gradient(${pending.map((_, index) => `${colors[index % colors.length]} ${index * 360 / pending.length}deg ${(index + 1) * 360 / pending.length}deg`).join(', ')})`
+    : 'conic-gradient(hsl(var(--muted)) 0deg 360deg)';
+
+  const spin = () => {
+    if (spinning || pending.length === 0) return;
+    const index = Math.floor(Math.random() * pending.length);
+    const center = index * (360 / pending.length) + 180 / pending.length;
+    setPickedId(undefined);
+    setSpinning(true);
+    setRotation((current) => current + 360 * 5 + (360 - center - ((current % 360 + 360) % 360) + 360) % 360);
+    window.setTimeout(() => {
+      setPickedId(pending[index].id);
+      setSpinning(false);
+    }, 3200);
+  };
+
+  return (
+    <section className="fade-up delay-1 max-w-[900px]" data-testid="view-rhythm-wheel">
+      <div className="grid items-center gap-8 md:grid-cols-[minmax(260px,.9fr)_minmax(0,1.1fr)]">
+        <div className="flex flex-col items-center py-5">
+          <div className="relative mb-5 flex h-[min(72vw,330px)] w-[min(72vw,330px)] items-center justify-center">
+            <div className="absolute -top-1 z-10 h-0 w-0 border-x-[12px] border-t-[22px] border-x-transparent border-t-foreground drop-shadow-sm" />
+            <div className="absolute inset-0 rounded-full border-[10px] border-card shadow-[0_14px_38px_hsl(174_30%_18%_/_0.16)] transition-transform duration-[3200ms] [transition-timing-function:cubic-bezier(.12,.72,.12,1)]" style={{ background: wheelPaint, transform: `rotate(${rotation}deg)` }} aria-label={`${pending.length} rhythms due today`} />
+            <div className="z-[1] flex h-20 w-20 items-center justify-center rounded-full border-4 border-card bg-background shadow-md"><Repeat2 size={27} className="text-primary" /></div>
+          </div>
+          <button type="button" onClick={spin} disabled={spinning || pending.length === 0} data-testid="button-spin-rhythm-wheel" className="flex min-w-40 items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3.5 text-sm font-extrabold text-primary-foreground shadow-sm transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-45"><RotateCw size={17} className={spinning ? 'animate-spin' : ''} />{spinning ? 'Spinning…' : pending.length ? 'Spin the wheel' : due.length ? 'All done today' : 'No rhythms due'}</button>
+          <p className="mt-3 text-xs text-muted-foreground">{pending.length} left today · repeats on its usual days</p>
+        </div>
+
+        <div className="min-w-0">
+          <p className="mono-label mb-2 text-[10px] text-primary">Rhythm wheel</p>
+          <h2 className="display-serif text-3xl">A little nudge for your routine.</h2>
+          <p className="mt-2 text-sm text-muted-foreground">Only rhythms scheduled for today go on the wheel. Checking one off doesn’t remove its schedule.</p>
+          {picked && <div className="mt-5 rounded-2xl border border-primary/40 bg-primary/10 p-4" aria-live="polite"><p className="mono-label text-[10px] text-primary">Your next rhythm</p><p className="mt-1 text-lg font-extrabold">{picked.title}</p><button type="button" onClick={() => { onDone(picked.id); setPickedId(undefined); }} data-testid="button-rhythm-done" className="mt-3 flex items-center gap-2 rounded-lg bg-primary px-3.5 py-2.5 text-sm font-extrabold text-primary-foreground"><Check size={16} /> Mark done for today</button></div>}
+          <div className="mt-5 divide-y divide-border/70">{due.map((routine) => {
+            const isDone = routineIsCompleteToday(routine, today);
+            return <div key={routine.id} className="flex items-center gap-3 py-3"><span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${isDone ? 'bg-primary text-primary-foreground' : 'border-2 border-input'}`}>{isDone && <Check size={13} />}</span><span className={`min-w-0 flex-1 truncate text-sm ${isDone ? 'text-muted-foreground line-through' : 'font-semibold'}`}>{routine.title}</span><span className="font-mono text-[10px] text-muted-foreground">{isDone ? 'Done today' : formatRoutineDays(routine.days)}</span></div>;
+          })}{due.length === 0 && <p className="py-4 text-sm text-muted-foreground">No rhythms are scheduled for today. Add one from Rhythms and choose its repeat days.</p>}</div>
         </div>
       </div>
     </section>
