@@ -11,6 +11,7 @@ import {
   CalendarCheck2,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
@@ -22,6 +23,7 @@ import {
   Plus,
   RotateCcw,
   Repeat2,
+  RotateCw,
   Sparkles,
   Target,
   Trash2,
@@ -47,11 +49,19 @@ type Routine = {
   completions: Record<string, boolean>;
 };
 
-type View = 'today' | 'inbox' | 'rhythms' | 'history';
+type WheelItem = {
+  id: string;
+  title: string;
+  taskId: string;
+  completedAt?: string;
+};
+
+type View = 'today' | 'inbox' | 'wheel' | 'calendar' | 'rhythms' | 'history';
 
 const queryClient = new QueryClient();
 const STORAGE_KEY = 'momentum-tasks-v1';
 const ROUTINES_STORAGE_KEY = 'momentum-routines-v1';
+const WHEEL_STORAGE_KEY = 'momentum-wheel-v1';
 const SEED_TASKS: Task[] = [
   { id: 'seed-1', title: 'Send the proposal to Maya', createdAt: '2025-01-01T09:00:00.000Z' },
   { id: 'seed-2', title: 'Book the dentist appointment', createdAt: '2025-01-01T09:01:00.000Z' },
@@ -124,6 +134,15 @@ function loadRoutines(): Routine[] {
   return SEED_ROUTINES;
 }
 
+function loadWheelItems(): WheelItem[] {
+  try {
+    const stored = window.localStorage.getItem(WHEEL_STORAGE_KEY);
+    return stored ? JSON.parse(stored) as WheelItem[] : [];
+  } catch {
+    return [];
+  }
+}
+
 function routineIsDueToday(routine: Routine, date = new Date()) {
   return routine.days.includes(date.getDay());
 }
@@ -136,6 +155,7 @@ function AppShell() {
   const [view, setView] = useState<View>('today');
   const [tasks, setTasks] = useState<Task[]>([]);
   const [routines, setRoutines] = useState<Routine[]>([]);
+  const [wheelItems, setWheelItems] = useState<WheelItem[]>([]);
   const [newTask, setNewTask] = useState('');
   const [isHydrated, setIsHydrated] = useState(false);
   const [showComposer, setShowComposer] = useState(false);
@@ -145,6 +165,7 @@ function AppShell() {
     const timer = window.setTimeout(() => {
       setTasks(loadTasks());
       setRoutines(loadRoutines());
+      setWheelItems(loadWheelItems());
       setIsHydrated(true);
     }, 180);
     return () => window.clearTimeout(timer);
@@ -157,6 +178,10 @@ function AppShell() {
   useEffect(() => {
     if (isHydrated) window.localStorage.setItem(ROUTINES_STORAGE_KEY, JSON.stringify(routines));
   }, [routines, isHydrated]);
+
+  useEffect(() => {
+    if (isHydrated) window.localStorage.setItem(WHEEL_STORAGE_KEY, JSON.stringify(wheelItems));
+  }, [wheelItems, isHydrated]);
 
   const today = dateKey();
   const focused = useMemo(
@@ -200,18 +225,38 @@ function AppShell() {
     setView('today');
   };
 
-  const removeTask = (id: string) => setTasks((current) => current.filter((task) => task.id !== id));
+  const removeTask = (id: string) => {
+    setTasks((current) => current.filter((task) => task.id !== id));
+    setWheelItems((current) => current.filter((item) => item.taskId !== id));
+  };
+
+  const addWheelTask = (title: string) => {
+    const taskId = `task-${Date.now()}`;
+    const item: WheelItem = { id: `wheel-${taskId}`, title, taskId };
+    setTasks((current) => [{ id: taskId, title, createdAt: new Date().toISOString() }, ...current]);
+    setWheelItems((current) => [item, ...current]);
+  };
+
+  const importToWheel = (task: Task) => {
+    setWheelItems((current) => current.some((item) => item.taskId === task.id) ? current : [{ id: `wheel-${task.id}`, title: task.title, taskId: task.id }, ...current]);
+  };
+
+  const finishWheelTask = (itemId: string) => {
+    const completedAt = new Date().toISOString();
+    const item = wheelItems.find((entry) => entry.id === itemId);
+    if (!item || item.completedAt) return;
+    setWheelItems((current) => current.map((entry) => entry.id === itemId ? { ...entry, completedAt } : entry));
+    setTasks((current) => current.map((task) => task.id === item.taskId ? { ...task, completedAt } : task));
+  };
 
   const toggleComplete = (id: string) => {
+    const currentTask = tasks.find((task) => task.id === id);
+    if (!currentTask) return;
+    const completedAt = currentTask.completedAt ? undefined : new Date().toISOString();
     setTasks((current) =>
-      current.map((task) =>
-        task.id === id
-          ? task.completedAt
-            ? { ...task, completedAt: undefined }
-            : { ...task, completedAt: new Date().toISOString() }
-          : task,
-      ),
+      current.map((task) => task.id === id ? { ...task, completedAt } : task),
     );
+    setWheelItems((current) => current.map((item) => item.taskId === id ? { ...item, completedAt } : item));
   };
 
   const addRoutine = (title: string, days: number[]) => {
@@ -244,12 +289,14 @@ function AppShell() {
   const clearAll = () => {
     if (window.confirm('Clear every one-off task from Momentum? Your recurring rhythms will stay.')) {
       setTasks([]);
+      setWheelItems([]);
       setView('today');
     }
   };
 
   const resetExamples = () => {
     setTasks(SEED_TASKS.map((task) => ({ ...task, focusDate: task.id === 'seed-1' ? today : undefined })));
+    setWheelItems([]);
     setRoutines(SEED_ROUTINES);
     setView('today');
   };
@@ -284,6 +331,10 @@ function AppShell() {
               <LoadingState />
             ) : view === 'history' ? (
               <HistoryView tasks={tasks} completedCount={completedCount} />
+            ) : view === 'wheel' ? (
+              <WheelView items={wheelItems} tasks={tasks} onAdd={addWheelTask} onImport={importToWheel} onDone={finishWheelTask} />
+            ) : view === 'calendar' ? (
+              <CalendarView tasks={tasks} />
             ) : view === 'rhythms' ? (
               <RhythmsView
                 routines={routines}
@@ -368,6 +419,8 @@ function Sidebar({
       <nav className="space-y-1" aria-label="Main navigation">
         <NavButton active={view === 'today'} icon={<Target size={18} />} label="Today" onClick={() => onNavigate('today')} testId="nav-today" />
         <NavButton active={view === 'inbox'} icon={<Inbox size={18} />} label="Inbox" onClick={() => onNavigate('inbox')} testId="nav-inbox" />
+        <NavButton active={view === 'wheel'} icon={<RotateCw size={18} />} label="Task wheel" onClick={() => onNavigate('wheel')} testId="nav-wheel" />
+        <NavButton active={view === 'calendar'} icon={<CalendarDays size={18} />} label="Calendar" onClick={() => onNavigate('calendar')} testId="nav-calendar" />
           <NavButton active={view === 'rhythms'} icon={<Repeat2 size={18} />} label="Rhythms" onClick={() => onNavigate('rhythms')} testId="nav-rhythms" />
         <NavButton active={view === 'history'} icon={<History size={18} />} label="History" onClick={() => onNavigate('history')} testId="nav-history" />
       </nav>
@@ -423,8 +476,8 @@ function TopBar({
   onClear: () => void;
   onReset: () => void;
 }) {
-  const title = view === 'today' ? 'A clear day starts here.' : view === 'inbox' ? 'Make room for what is next.' : view === 'rhythms' ? 'Build a rhythm that carries you.' : 'Notice your momentum.';
-  const eyebrow = view === 'today' ? 'Your focus' : view === 'inbox' ? 'Open loops' : view === 'rhythms' ? 'Recurring care' : 'A quiet record';
+  const title = view === 'today' ? 'A clear day starts here.' : view === 'inbox' ? 'Make room for what is next.' : view === 'wheel' ? 'Let the wheel choose.' : view === 'calendar' ? 'See what you’ve finished.' : view === 'rhythms' ? 'Build a rhythm that carries you.' : 'Notice your momentum.';
+  const eyebrow = view === 'today' ? 'Your focus' : view === 'inbox' ? 'Open loops' : view === 'wheel' ? 'Pick your next task' : view === 'calendar' ? 'Your progress' : view === 'rhythms' ? 'Recurring care' : 'A quiet record';
   const isRhythms = view === 'rhythms';
   const openComposer = isRhythms ? onNewRoutine : onNewTask;
   return (
@@ -442,6 +495,8 @@ function TopBar({
        <div className="mb-7 flex gap-1 overflow-x-auto pb-1 lg:hidden" aria-label="Mobile navigation">
          <MobileNavButton active={view === 'today'} icon={<Target size={15} />} label="Today" onClick={() => onNavigate('today')} />
          <MobileNavButton active={view === 'inbox'} icon={<Inbox size={15} />} label="Inbox" onClick={() => onNavigate('inbox')} />
+         <MobileNavButton active={view === 'wheel'} icon={<RotateCw size={15} />} label="Wheel" onClick={() => onNavigate('wheel')} />
+         <MobileNavButton active={view === 'calendar'} icon={<CalendarDays size={15} />} label="Calendar" onClick={() => onNavigate('calendar')} />
          <MobileNavButton active={view === 'rhythms'} icon={<Repeat2 size={15} />} label="Rhythms" onClick={() => onNavigate('rhythms')} />
          <MobileNavButton active={view === 'history'} icon={<History size={15} />} label="History" onClick={() => onNavigate('history')} />
        </div>
@@ -815,6 +870,127 @@ function RoutineComposer({
         <div className="mt-7 flex items-center justify-between gap-4"><p className="text-xs text-muted-foreground">You can always remove a rhythm later.</p><button type="button" onClick={submit} disabled={!title.trim() || days.length === 0} data-testid="button-submit-routine" className="flex items-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-extrabold text-primary-foreground transition-all hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-40"><CalendarCheck2 size={16} /> Save rhythm</button></div>
       </div>
     </div>
+  );
+}
+
+function WheelView({
+  items,
+  tasks,
+  onAdd,
+  onImport,
+  onDone,
+}: {
+  items: WheelItem[];
+  tasks: Task[];
+  onAdd: (title: string) => void;
+  onImport: (task: Task) => void;
+  onDone: (id: string) => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [selected, setSelected] = useState<string>();
+  const [spinning, setSpinning] = useState(false);
+  const [rotation, setRotation] = useState(0);
+  const pending = items.filter((item) => !item.completedAt);
+  const completed = items.filter((item) => item.completedAt).sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''));
+  const importable = tasks.filter((task) => !task.completedAt && !items.some((item) => item.taskId === task.id));
+
+  const add = () => {
+    if (spinning || !title.trim()) return;
+    onAdd(title.trim());
+    setTitle('');
+    setSelected(undefined);
+  };
+  const spin = () => {
+    if (spinning || pending.length === 0) return;
+    const index = Math.floor(Math.random() * pending.length);
+    const segment = 360 / pending.length;
+    const center = index * segment + segment / 2;
+    setSelected(undefined);
+    setSpinning(true);
+    setRotation((current) => current + 360 * 5 + (360 - center - ((current % 360 + 360) % 360) + 360) % 360);
+    window.setTimeout(() => {
+      setSelected(pending[index].id);
+      setSpinning(false);
+    }, 3200);
+  };
+  const colors = ['#e9a14a', '#8ebcad', '#6d9c91', '#e7c989', '#b8d4c8', '#d78972'];
+  const wheelPaint = pending.length
+    ? `conic-gradient(${pending.map((_, index) => `${colors[index % colors.length]} ${index * 360 / pending.length}deg ${(index + 1) * 360 / pending.length}deg`).join(', ')})`
+    : 'conic-gradient(hsl(var(--muted)) 0deg 360deg)';
+  const picked = items.find((item) => item.id === selected);
+
+  return (
+    <section className="fade-up delay-1 max-w-[900px]" data-testid="view-task-wheel">
+      <div className="grid items-center gap-8 md:grid-cols-[minmax(260px,.9fr)_minmax(0,1.1fr)]">
+        <div className="flex flex-col items-center py-5">
+          <div className="relative mb-5 flex h-[min(72vw,330px)] w-[min(72vw,330px)] items-center justify-center">
+            <div className="absolute -top-1 z-10 h-0 w-0 border-x-[12px] border-t-[22px] border-x-transparent border-t-foreground drop-shadow-sm" />
+            <div className="absolute inset-0 rounded-full border-[10px] border-card shadow-[0_14px_38px_hsl(174_30%_18%_/_0.16)] transition-transform duration-[3200ms] [transition-timing-function:cubic-bezier(.12,.72,.12,1)]" style={{ background: wheelPaint, transform: `rotate(${rotation}deg)` }} aria-label={`${pending.length} tasks on the wheel`} />
+            <div className="z-[1] flex h-20 w-20 items-center justify-center rounded-full border-4 border-card bg-background shadow-md"><Leaf size={27} className="text-primary" /></div>
+          </div>
+          <button type="button" onClick={spin} disabled={spinning || pending.length === 0} data-testid="button-spin-wheel" className="flex min-w-40 items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3.5 text-sm font-extrabold text-primary-foreground shadow-sm transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-45">
+            <RotateCw size={17} className={spinning ? 'animate-spin' : ''} /> {spinning ? 'Spinning…' : pending.length ? 'Spin the wheel' : 'All done'}
+          </button>
+          <p className="mt-3 text-xs text-muted-foreground">{pending.length} {pending.length === 1 ? 'task' : 'tasks'} left to finish</p>
+        </div>
+
+        <div className="min-w-0">
+          <div className="mb-5">
+            <p className="mono-label mb-2 text-[10px] text-primary">Task list</p>
+            <h2 className="display-serif text-3xl">What’s on your wheel?</h2>
+            <p className="mt-2 text-sm text-muted-foreground">Add a task or bring one in from Momentum. Finished picks move to your calendar.</p>
+          </div>
+          <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); add(); }}>
+            <input value={title} onChange={(event) => setTitle(event.target.value)} disabled={spinning} placeholder="Add a task" aria-label="Add a task to the wheel" className="min-w-0 flex-1 rounded-xl border border-input bg-card px-3.5 py-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-60" />
+            <button type="submit" disabled={!title.trim() || spinning} className="flex items-center gap-1.5 rounded-xl bg-foreground px-4 py-3 text-sm font-bold text-background disabled:opacity-40"><Plus size={16} /> Add</button>
+          </form>
+          {importable.length > 0 && <label className="mt-3 flex items-center gap-2 rounded-xl bg-card px-3.5 py-2.5 text-sm"><ChevronDown size={15} className="text-primary" /><span className="sr-only">Import an existing task</span><select disabled={spinning} defaultValue="" onChange={(event) => { const task = importable.find((entry) => entry.id === event.target.value); if (task) { onImport(task); setSelected(undefined); event.target.value = ''; } }} className="min-w-0 flex-1 bg-transparent text-sm outline-none disabled:opacity-60"><option value="">Import a Momentum task…</option>{importable.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}</select></label>}
+
+          {picked && <div className="mt-5 rounded-2xl border border-primary/40 bg-primary/10 p-4" aria-live="polite"><p className="mono-label text-[10px] text-primary">Your next task</p><p className="mt-1 text-lg font-extrabold">{picked.title}</p><button type="button" onClick={() => { onDone(picked.id); setSelected(undefined); }} data-testid="button-wheel-task-done" className="mt-3 flex items-center gap-2 rounded-lg bg-primary px-3.5 py-2.5 text-sm font-extrabold text-primary-foreground"><Check size={16} /> Mark done</button></div>}
+
+          <div className="mt-5 divide-y divide-border/70">
+            {pending.map((item) => <div key={item.id} className={`flex items-center gap-3 py-3 ${selected === item.id ? 'font-bold text-primary' : ''}`}><Circle size={10} className="shrink-0 text-primary" /><span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>{selected === item.id && <span className="text-xs font-bold">Picked</span>}</div>)}
+            {pending.length === 0 && <p className="py-4 text-sm text-muted-foreground">Add a task to get started.</p>}
+          </div>
+          {completed.length > 0 && <div className="mt-3 border-t border-border/70 pt-4"><p className="mono-label mb-2 text-[10px] text-muted-foreground">Completed</p>{completed.slice(0, 5).map((item) => <div key={item.id} className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><CheckCircle2 size={15} className="text-primary" /><span className="truncate line-through">{item.title}</span></div>)}</div>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function CalendarView({ tasks }: { tasks: Task[] }) {
+  const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1, 12));
+  const firstDay = new Date(month.getFullYear(), month.getMonth(), 1, 12).getDay();
+  const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0, 12).getDate();
+  const completed = tasks.filter((task) => task.completedAt);
+  const byDate = new Map<string, Task[]>();
+  completed.forEach((task) => {
+    const key = dateKey(new Date(task.completedAt!));
+    byDate.set(key, [...(byDate.get(key) ?? []), task]);
+  });
+  const cells = [...Array(firstDay).fill(null), ...Array.from({ length: daysInMonth }, (_, index) => index + 1)];
+  const monthKey = calendarMonthKey(month);
+  const monthTasks = completed.filter((task) => dateKey(new Date(task.completedAt!)).startsWith(monthKey)).sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''));
+
+  return (
+    <section className="fade-up delay-1 max-w-[900px]" data-testid="view-calendar">
+      <div className="mb-5 flex items-center justify-between">
+        <div><p className="mono-label mb-2 text-[10px] text-primary">Calendar</p><h2 className="display-serif text-3xl">Completed tasks</h2></div>
+        <div className="flex items-center gap-1"><button type="button" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1, 12))} aria-label="Previous month" className="rounded-lg p-2 hover:bg-muted"><ChevronLeft size={18} /></button><button type="button" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1, 12))} aria-label="Next month" className="rounded-lg p-2 hover:bg-muted"><ChevronRight size={18} /></button></div>
+      </div>
+      <p className="mb-4 display-serif text-xl">{calendarMonthLabel(month)}</p>
+      <div className="grid grid-cols-7 border-l border-t border-border/70">
+        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <div key={day} className="border-b border-r border-border/70 bg-muted/50 px-1 py-2 text-center font-mono text-[10px] text-muted-foreground sm:px-3">{day}</div>)}
+        {cells.map((day, index) => {
+          if (day === null) return <div key={`blank-${index}`} className="min-h-[72px] border-b border-r border-border/70 bg-card/40 sm:min-h-[105px]" />;
+          const key = dateKey(new Date(month.getFullYear(), month.getMonth(), day, 12));
+          const events = byDate.get(key) ?? [];
+          return <div key={key} className={`min-h-[72px] border-b border-r border-border/70 p-1.5 sm:min-h-[105px] sm:p-2 ${key === dateKey() ? 'bg-primary/5' : 'bg-card/50'}`}><span className={`text-xs font-bold ${key === dateKey() ? 'text-primary' : 'text-muted-foreground'}`}>{day}</span>{events.slice(0, 2).map((task) => <p key={task.id} title={`Task done: ${task.title}`} className="mt-1 truncate rounded-md bg-primary/15 px-1.5 py-1 text-[9px] font-bold text-foreground sm:text-[10px]">Task done · {task.title}</p>)}{events.length > 2 && <p className="px-1 text-[9px] text-muted-foreground">+{events.length - 2} more</p>}</div>;
+        })}
+      </div>
+      <div className="mt-7 max-w-[760px]"><h3 className="mb-2 text-sm font-extrabold">{monthTasks.length ? `Task done · ${monthTasks.length}` : 'No completed tasks this month'}</h3>{monthTasks.slice(0, 10).map((task) => <div key={task.id} className="flex items-center gap-3 border-b border-border/60 py-3"><CheckCircle2 size={16} className="shrink-0 text-primary" /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{task.title}</span><span className="font-mono text-[10px] text-muted-foreground">{task.completedAt ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(task.completedAt)) : ''}</span></div>)}</div>
+    </section>
   );
 }
 
